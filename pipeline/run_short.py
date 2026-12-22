@@ -148,13 +148,27 @@ async def _run_edge_tts(text: str, voice: str, out_mp3: str) -> list[dict]:
     return words
 
 
+def _run_gtts(text: str, out_mp3: str) -> None:
+    from gtts import gTTS
+    lang = os.environ.get("GTTS_LANG", "en").strip() or "en"
+    tts = gTTS(text=text, lang=lang, slow=False)
+    tts.save(out_mp3)
+
+
+def _run_espeak(text: str, out_wav: str) -> None:
+    subprocess.run(["espeak-ng", "-s", "160", "-w", out_wav, text], check=True)
+
+
 def voice_agent(script: str, run_dir: str) -> tuple[str, list[dict], float]:
     raw_mp3 = os.path.join(run_dir, "vo_raw.mp3")
+    raw_wav = os.path.join(run_dir, "vo_raw.wav")
     norm_wav = os.path.join(run_dir, "vo_norm.wav")
-    voice = os.environ.get("EDGE_VOICE", "en-US-AndrewMultilingualNeural").strip()
+    primary_voice = os.environ.get("EDGE_VOICE", "en-US-AndrewMultilingualNeural").strip()
     tts_engine = os.environ.get("TTS_ENGINE", "edge").strip().lower()
 
     words: list[dict] = []
+    source_audio = ""
+
     if tts_engine == "kokoro":
         script_file = os.path.join(run_dir, "script.txt")
         with open(script_file, "w", encoding="utf-8") as f:
@@ -166,10 +180,43 @@ def voice_agent(script: str, run_dir: str) -> tuple[str, list[dict], float]:
         )
         norm_wav = os.path.join(run_dir, "voice.wav")
     else:
-        words = asyncio.run(_run_edge_tts(script, voice, raw_mp3))
+        # Tier 1: edge-tts across multiple reliable voices
+        edge_voices = [primary_voice, "en-US-GuyNeural", "en-US-AriaNeural"]
+        seen = set()
+        for v in edge_voices:
+            if not v or v in seen:
+                continue
+            seen.add(v)
+            try:
+                words = asyncio.run(_run_edge_tts(script, v, raw_mp3))
+                if os.path.isfile(raw_mp3) and os.path.getsize(raw_mp3) > 1024:
+                    source_audio = raw_mp3
+                    print(f"  [Voice] Synthesized via edge-tts ({v})")
+                    break
+            except Exception as exc:
+                print(f"  [Voice] edge-tts ({v}) failed: {str(exc)[:140]}")
+
+        # Tier 2: gTTS (free Google TTS, works reliably on GitHub Actions IPs)
+        if not source_audio:
+            try:
+                _run_gtts(script, raw_mp3)
+                if os.path.isfile(raw_mp3) and os.path.getsize(raw_mp3) > 1024:
+                    source_audio = raw_mp3
+                    words = []
+                    print("  [Voice] Fallback succeeded via gTTS")
+            except Exception as exc:
+                print(f"  [Voice] gTTS failed: {str(exc)[:140]}")
+
+        # Tier 3: offline espeak-ng fallback
+        if not source_audio:
+            _run_espeak(script, raw_wav)
+            source_audio = raw_wav
+            words = []
+            print("  [Voice] Fallback succeeded via espeak-ng (offline)")
+
         subprocess.run(
             [
-                "ffmpeg", "-y", "-loglevel", "error", "-i", raw_mp3,
+                "ffmpeg", "-y", "-loglevel", "error", "-i", source_audio,
                 "-af", "highpass=f=70,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100",
                 "-c:a", "pcm_s16le", norm_wav,
             ],
