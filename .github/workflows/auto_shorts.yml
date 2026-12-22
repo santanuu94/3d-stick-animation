@@ -1,0 +1,237 @@
+name: Auto YouTube Shorts Pipeline
+
+on:
+  # Runs twice daily: 12:30 PM IST (07:00 UTC) and 7:30 PM IST (14:00 UTC)
+  schedule:
+    - cron: "0 7,14 * * *"
+
+  # Manual one-click run from the GitHub Actions tab
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Skip Zapier upload (render & review only)"
+        type: boolean
+        default: true
+      topic_id:
+        description: "Optional topic ID from pipeline/topics.csv"
+        type: string
+        default: ""
+      video:
+        description: "Story folder under src/videos/"
+        type: string
+        default: "01_example"
+      remotion_comp:
+        description: "Remotion composition (Video=1080x1920, Preview=540x960)"
+        type: choice
+        options:
+          - Video
+          - Preview
+        default: Video
+
+  # Optional trigger from Zapier Webhooks (POST /repos/<owner>/<repo>/dispatches)
+  repository_dispatch:
+    types:
+      - run-shorts
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-shorts-pipeline
+  cancel-in-progress: false
+
+jobs:
+  generate-short:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    env:
+      LLM_PROVIDER: ${{ vars.LLM_PROVIDER || 'gemini' }}
+      LLM_MODEL: ${{ vars.LLM_MODEL || '' }}
+      KOKORO_VOICE: ${{ vars.KOKORO_VOICE || 'hf_alpha' }}
+      VIDEO: ${{ inputs.video || vars.VIDEO || '01_example' }}
+      REMOTION_COMP: ${{ inputs.remotion_comp || vars.REMOTION_COMP || 'Video' }}
+      REMOTION_LOOK: ${{ vars.REMOTION_LOOK || 'lite' }}
+      REMOTION_CONCURRENCY: ${{ vars.REMOTION_CONCURRENCY || '1' }}
+      REMOTION_GL: ${{ vars.REMOTION_GL || '' }}
+      YOUTUBE_PRIVACY: ${{ vars.YOUTUBE_PRIVACY || 'private' }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      ZAPIER_WEBHOOK_URL: ${{ secrets.ZAPIER_WEBHOOK_URL }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: pipeline/requirements.txt
+
+      - name: Install system packages (ffmpeg, espeak-ng, Chromium deps)
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            ffmpeg \
+            espeak-ng \
+            libnss3 \
+            libatk1.0-0 \
+            libatk-bridge2.0-0 \
+            libcups2 \
+            libdrm2 \
+            libxkbcommon0 \
+            libxcomposite1 \
+            libxdamage1 \
+            libxfixes3 \
+            libxrandr2 \
+            libgbm1 \
+            libpango-1.0-0 \
+            libcairo2 \
+            libegl1 \
+            libgl1 \
+            libdbus-1-3 \
+            libexpat1 \
+            libfontconfig1 \
+            libxcb1 \
+            libx11-6 \
+            libx11-xcb1
+          if apt-cache show libasound2t64 >/dev/null 2>&1; then
+            sudo apt-get install -y libasound2t64
+          else
+            sudo apt-get install -y libasound2
+          fi
+
+      - name: Cache HuggingFace / Kokoro model weights
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: kokoro-hf-${{ runner.os }}
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r pipeline/requirements.txt
+
+      - name: Install Node.js dependencies
+        run: npm ci
+
+      - name: Check that an LLM API key secret is configured
+        run: |
+          if [ -z "${GEMINI_API_KEY}${GROQ_API_KEY}${NVIDIA_API_KEY}${OPENCODE_API_KEY}${OPENAI_API_KEY}${ANTHROPIC_API_KEY}" ]; then
+            echo "::error::No LLM API key secret found! Add GEMINI_API_KEY (or GROQ_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY) in Repo Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Run Shorts pipeline (generate, render, review)
+        id: run_pipeline
+        run: |
+          ARGS="--dry-run"
+          if [ -n "${{ inputs.topic_id }}" ]; then
+            ARGS="$ARGS --topic-id ${{ inputs.topic_id }}"
+          fi
+          python pipeline/auto_shorts.py $ARGS
+
+      - name: Locate latest rendered Short
+        id: find_output
+        if: always()
+        run: |
+          LATEST_MP4="$(ls -1t out/runs/run_*/final.mp4 2>/dev/null | head -n 1 || true)"
+          if [ -n "$LATEST_MP4" ]; then
+            RUN_DIR="$(dirname "$LATEST_MP4")"
+            RUN_ID="$(basename "$RUN_DIR" | sed 's/^run_//')"
+            echo "mp4_path=$LATEST_MP4" >> "$GITHUB_OUTPUT"
+            echo "run_dir=$RUN_DIR" >> "$GITHUB_OUTPUT"
+            echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+            echo "Found $LATEST_MP4 (topic #$RUN_ID)"
+          else
+            echo "No final.mp4 produced."
+          fi
+
+      - name: Upload rendered outputs as workflow artifact
+        if: always() && steps.find_output.outputs.run_dir != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: shorts-run-${{ steps.find_output.outputs.run_id }}-${{ github.run_number }}
+          path: |
+            ${{ steps.find_output.outputs.run_dir }}/final.mp4
+            ${{ steps.find_output.outputs.run_dir }}/metadata.json
+            ${{ steps.find_output.outputs.run_dir }}/script.txt
+            ${{ steps.find_output.outputs.run_dir }}/voice_clean.mp3
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Publish MP4 to GitHub Release & trigger Zapier
+        if: success() && steps.find_output.outputs.mp4_path != '' && inputs.dry_run != true
+        run: |
+          RUN_ID="${{ steps.find_output.outputs.run_id }}"
+          RUN_DIR="${{ steps.find_output.outputs.run_dir }}"
+          MP4_PATH="${{ steps.find_output.outputs.mp4_path }}"
+          TAG="shorts-run-${RUN_ID}-${{ github.run_number }}"
+
+          TITLE="$(python -c "import json; print(json.load(open('$RUN_DIR/metadata.json', encoding='utf-8'))['title'])")"
+          DESC="$(python -c "import json; print(json.load(open('$RUN_DIR/metadata.json', encoding='utf-8')).get('description', ''))")"
+          TAGS="$(python -c "import json; t=json.load(open('$RUN_DIR/metadata.json', encoding='utf-8')).get('tags', ['Shorts','Hindi','Facts']); print(','.join(t) if isinstance(t, list) else str(t))")"
+
+          gh release create "$TAG" "$MP4_PATH" \
+            --title "$TITLE" \
+            --notes "Automated YouTube Short for topic #${RUN_ID} (run #${{ github.run_number }})"
+
+          VIDEO_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/final.mp4"
+          echo "Published asset URL: $VIDEO_URL"
+
+          python pipeline/trigger_zapier.py \
+            --title "$TITLE" \
+            --description "$DESC" \
+            --tags "$TAGS" \
+            --privacy "${YOUTUBE_PRIVACY:-private}" \
+            --video-url "$VIDEO_URL" \
+            --review-passed \
+            --review-summary "GitHub Actions run #${{ github.run_number }} passed all gates."
+
+          python - "$RUN_ID" "$VIDEO_URL" <<'PY'
+          import csv, sys
+          from datetime import datetime, timezone
+
+          run_id, video_url = sys.argv[1], sys.argv[2]
+          path = "pipeline/topics.csv"
+          with open(path, "r", encoding="utf-8", newline="") as f:
+              rows = list(csv.DictReader(f))
+          for r in rows:
+              if r["id"].strip() == run_id:
+                  r["status"] = "PUBLISHED"
+                  r["notes"] = f"Published via GH Actions: {video_url}"
+                  r["updated_at"] = datetime.now(timezone.utc).isoformat()
+          fieldnames = ["id", "topic", "status", "title", "video_path", "updated_at", "notes"]
+          with open(path, "w", encoding="utf-8", newline="") as f:
+              w = csv.DictWriter(f, fieldnames=fieldnames)
+              w.writeheader()
+              w.writerows(rows)
+          PY
+
+      - name: Commit updated topics.csv back to main
+        if: always()
+        run: |
+          if git diff --quiet pipeline/topics.csv; then
+            echo "No changes to pipeline/topics.csv."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pipeline/topics.csv
+          git commit -m "Update topics.csv after run #${{ github.run_number }} [skip ci]"
+          git push origin main

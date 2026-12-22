@@ -1,3 +1,27 @@
+# Deployment Guide (GitHub Actions or Linux VM)
+
+## Option 0 — GitHub Actions (Recommended: No VM, No Credit Card)
+The repo includes [.github/workflows/auto_shorts.yml](.github/workflows/auto_shorts.yml), which runs the full pipeline on free Ubuntu runners:
+- **Schedule**: Automatically runs twice daily at **12:30 PM IST (`07:00 UTC`)** and **7:30 PM IST (`14:00 UTC`)**.
+- **Manual test**: Open the **Actions** tab → **Auto YouTube Shorts Pipeline** → **Run workflow** (defaults to `dry_run: true`, so you can preview `final.mp4` as a downloadable artifact before publishing).
+- **Optional Zapier trigger**: Send a `POST` request from Zapier Webhooks to:
+  `https://api.github.com/repos/santanuu94/3d-stick-animation/dispatches`
+  with header `Authorization: Bearer <GITHUB_PAT>` (`repo` scope) and JSON body `{"event_type": "run-shorts"}`.
+
+### One-time GitHub setup
+1. Go to **Repo → Settings → Secrets and variables → Actions → Secrets**:
+   - Add **`GEMINI_API_KEY`** (or `GROQ_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, etc.).
+   - *(Optional)* Add **`ZAPIER_WEBHOOK_URL`** if you want to override the default webhook URL.
+2. *(Optional)* Under the **Variables** tab, you can set:
+   - `LLM_PROVIDER` (default: `gemini`)
+   - `VIDEO` (default: `01_example`)
+   - `REMOTION_COMP` (default: `Video` for `1080x1920`)
+   - `REMOTION_GL` (set to `swiftshader` if headless Chromium needs explicit software WebGL)
+   - `YOUTUBE_PRIVACY` (default: `private`)
+3. For Zapier to download the published `final.mp4` URL from GitHub Releases without authentication, keep the repository **public** (and never commit `.env` or API keys).
+
+---
+
 # Linux VM Deployment Guide (AWS EC2 / Oracle Cloud Always Free)
 
 This project is prepared for always-on Ubuntu 22.04 / 24.04 servers.
