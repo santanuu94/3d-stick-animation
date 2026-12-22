@@ -63,10 +63,15 @@ def _base_url(provider: str) -> str:
 
 def _http_json(url: str, headers: dict, body: dict | None = None, timeout: int = 90) -> dict:
     data = json.dumps(body).encode("utf-8") if body is not None else None
+    merged_headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept": "application/json",
+        **headers,
+    }
     req = urllib.request.Request(
         url,
         data=data,
-        headers=headers,
+        headers=merged_headers,
         method="POST" if body is not None else "GET",
     )
     try:
@@ -253,14 +258,20 @@ def generate_json_with_failover(
                 result = generate_json(prompt, provider, api_key, model_override)
             except RuntimeError as first_exc:
                 msg = str(first_exc)
-                # If a hardcoded default model was retired (404 / 410), auto-discover a live model and retry once.
-                if ("HTTP 404" in msg or "HTTP 410" in msg) and not model_override:
+                # If a model was retired (404/410) or temporarily overloaded (503/429), try live model(s) once.
+                if any(code in msg for code in ("HTTP 404", "HTTP 410", "HTTP 503", "HTTP 429")) and not model_override:
                     live_models = list_models(provider, api_key)
                     skip_tokens = ("whisper", "embed", "tts", "dall-e", "guard", "vision", "audio", "rerank", "moderation")
-                    picked = next(
-                        (m for m in live_models if not any(tok in m.lower() for tok in skip_tokens)),
-                        live_models[0] if live_models else None,
-                    )
+                    candidates_m = [
+                        m for m in live_models
+                        if not any(tok in m.lower() for tok in skip_tokens)
+                    ]
+                    if "HTTP 503" in msg or "HTTP 429" in msg:
+                        time.sleep(2)
+                        # Prefer a different live model than the overloaded default
+                        cur_def = DEFAULT_MODELS.get(provider, "")
+                        candidates_m = [m for m in candidates_m if m != cur_def] + ([cur_def] if cur_def in candidates_m else [])
+                    picked = candidates_m[0] if candidates_m else None
                     if not picked:
                         raise
                     result = generate_json(prompt, provider, api_key, picked)
