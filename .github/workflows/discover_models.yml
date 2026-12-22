@@ -1,0 +1,64 @@
+name: Discover & Test LLM Models
+
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: "Provider to check (blank = all configured secrets)"
+        type: choice
+        options:
+          - ""
+          - gemini
+          - groq
+          - nvidia
+          - opencode
+          - openai
+          - anthropic
+        default: ""
+      max_test:
+        description: "Max candidate models to test per provider"
+        type: string
+        default: "8"
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    env:
+      LLM_MODEL: ${{ vars.LLM_MODEL || '' }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Discover and test models from GitHub Secrets
+        run: |
+          ARGS="--max-test ${{ inputs.max_test || '8' }} --out out/models_report.json"
+          if [ -n "${{ inputs.provider }}" ]; then
+            ARGS="$ARGS --provider ${{ inputs.provider }}"
+          fi
+          python pipeline/discover_models.py $ARGS
+
+      - name: Upload models_report.json artifact (open in model_selector.html)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: models-report-${{ github.run_number }}
+          path: out/models_report.json
+          if-no-files-found: ignore
+          retention-days: 14

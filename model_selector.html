@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LLM Model Selector — 3D Stick Figure Shorts Pipeline</title>
+  <style>
+    :root {
+      --bg: #07090f;
+      --card: rgba(17, 24, 39, 0.65);
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #38bdf8;
+      --accent-2: #818cf8;
+      --ok: #34d399;
+      --bad: #f87171;
+      --warn: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(900px 500px at 15% -10%, rgba(56, 189, 248, 0.18), transparent 60%),
+        radial-gradient(800px 450px at 85% 0%, rgba(129, 140, 248, 0.18), transparent 60%),
+        var(--bg);
+      padding: 28px 16px 64px;
+    }
+    .container { max-width: 1040px; margin: 0 auto; }
+    .hero {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.75rem;
+      letter-spacing: -0.02em;
+      background: linear-gradient(90deg, #fff, #7dd3fc, #a5b4fc);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .subtitle { margin: 6px 0 0; color: var(--muted); font-size: 0.94rem; }
+    .glass {
+      background: var(--card);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      border-radius: 16px;
+      padding: 20px;
+      margin-bottom: 18px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+    .tab {
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--muted);
+      padding: 9px 14px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.88rem;
+      transition: all 0.18s ease;
+    }
+    .tab.active {
+      color: #fff;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.25), rgba(129, 140, 248, 0.25));
+      border-color: rgba(56, 189, 248, 0.55);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      align-items: end;
+    }
+    label {
+      display: block;
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-bottom: 6px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    input, select, button {
+      font-family: inherit;
+      font-size: 0.92rem;
+    }
+    input, select {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(9, 12, 20, 0.85);
+      color: var(--text);
+      outline: none;
+    }
+    input:focus, select:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.15);
+    }
+    .btn {
+      padding: 10px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.07);
+      color: #fff;
+      cursor: pointer;
+      font-weight: 600;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: all 0.16s ease;
+    }
+    .btn:hover { background: rgba(255, 255, 255, 0.13); transform: translateY(-1px); }
+    .btn-primary {
+      background: linear-gradient(135deg, #0284c7, #6366f1);
+      border-color: rgba(255, 255, 255, 0.2);
+    }
+    .btn-primary:hover { filter: brightness(1.08); }
+    .btn-sm { padding: 6px 10px; font-size: 0.8rem; border-radius: 8px; }
+    .dropzone {
+      border: 1.5px dashed rgba(56, 189, 248, 0.45);
+      background: rgba(56, 189, 248, 0.05);
+      border-radius: 14px;
+      padding: 26px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .dropzone:hover, .dropzone.drag {
+      background: rgba(56, 189, 248, 0.12);
+      border-color: var(--accent);
+    }
+    .notice {
+      font-size: 0.84rem;
+      color: var(--muted);
+      margin-top: 10px;
+      line-height: 1.45;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .toolbar-left { display: flex; gap: 10px; flex-wrap: wrap; flex: 1; min-width: 240px; }
+    .toolbar-left input { max-width: 340px; }
+    .chip-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .chip {
+      font-size: 0.78rem;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .chip.active {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: rgba(56, 189, 248, 0.5);
+      color: #fff;
+    }
+    .list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 520px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
+      transition: border-color 0.16s ease, background 0.16s ease;
+    }
+    .row.selected {
+      border-color: rgba(52, 211, 153, 0.65);
+      background: rgba(52, 211, 153, 0.08);
+    }
+    .model-id {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.88rem;
+      word-break: break-all;
+    }
+    .badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+    .badge {
+      font-size: 0.72rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .badge.ok { color: var(--ok); border-color: rgba(52, 211, 153, 0.4); background: rgba(52, 211, 153, 0.1); }
+    .badge.bad { color: var(--bad); border-color: rgba(248, 113, 113, 0.4); background: rgba(248, 113, 113, 0.1); }
+    .badge.prov { color: #bae6fd; border-color: rgba(56, 189, 248, 0.35); background: rgba(56, 189, 248, 0.08); }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .selection-box {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      border-color: rgba(52, 211, 153, 0.45);
+      background: rgba(16, 185, 129, 0.08);
+    }
+    .kv {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.86rem;
+      background: rgba(0, 0, 0, 0.35);
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      margin-top: 4px;
+    }
+    .status-line { font-size: 0.86rem; color: var(--warn); min-height: 20px; margin-top: 10px; }
+    .empty { text-align: center; color: var(--muted); padding: 28px 12px; font-size: 0.92rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="hero">
+      <div>
+        <h1>LLM Model Selector</h1>
+        <p class="subtitle">Find, test, and pick a working model for your GitHub Actions Shorts pipeline.</p>
+      </div>
+      <div class="actions">
+        <a class="btn" target="_blank" rel="noreferrer" href="https://github.com/santanuu94/3d-stick-animation/actions/workflows/discover_models.yml">Run Discovery Action</a>
+        <a class="btn btn-primary" target="_blank" rel="noreferrer" href="https://github.com/santanuu94/3d-stick-animation/settings/variables/actions">Open GitHub Variables</a>
+      </div>
+    </div>
+
+    <div class="glass">
+      <div class="tabs">
+        <button class="tab active" data-tab="report">1. Load GitHub Secrets Report (Recommended)</button>
+        <button class="tab" data-tab="direct">2. Direct API Key Lookup (Browser Only)</button>
+      </div>
+
+      <div id="panel-report">
+        <div class="dropzone" id="dropzone">
+          <strong>Drop <code>models_report.json</code> here</strong> or click to select file
+          <div class="notice">
+            Download it from <strong>Actions → Discover &amp; Test LLM Models → Artifacts</strong>. Your GitHub Secrets stay safely on GitHub.
+          </div>
+          <input type="file" id="file-input" accept="application/json,.json" hidden />
+        </div>
+      </div>
+
+      <div id="panel-direct" style="display:none;">
+        <div class="grid">
+          <div>
+            <label for="provider">Provider</label>
+            <select id="provider">
+              <option value="gemini">gemini (Google AI Studio)</option>
+              <option value="groq">groq</option>
+              <option value="nvidia">nvidia (NVIDIA NIM)</option>
+              <option value="opencode">opencode</option>
+              <option value="openai">openai</option>
+              <option value="anthropic">anthropic</option>
+            </select>
+          </div>
+          <div>
+            <label for="base-url">Custom Base URL (optional)</label>
+            <input id="base-url" placeholder="Auto (for OpenAI-compatible routers)" />
+          </div>
+          <div>
+            <label for="api-key">API Key (never stored or sent elsewhere)</label>
+            <input id="api-key" type="password" placeholder="Paste API key to fetch models..." />
+          </div>
+          <div>
+            <button class="btn btn-primary" id="fetch-btn" style="width:100%;">Fetch Models</button>
+          </div>
+        </div>
+        <div class="notice">
+          Note: Some providers block direct browser CORS requests. If that happens, use Tab 1 (<strong>Discover &amp; Test LLM Models</strong> GitHub Action) to pull the full list straight from your GitHub Secrets.
+        </div>
+      </div>
+
+      <div class="status-line" id="status"></div>
+    </div>
+
+    <div class="glass selection-box" id="selection-box" style="display:none;">
+      <div>
+        <div style="font-size:0.8rem; color:var(--ok); font-weight:700; text-transform:uppercase;">Selected for GitHub Variables</div>
+        <div class="kv" id="selected-kv"></div>
+      </div>
+      <div class="actions">
+        <button class="btn btn-sm" id="copy-provider">Copy LLM_PROVIDER</button>
+        <button class="btn btn-sm btn-primary" id="copy-model">Copy LLM_MODEL</button>
+      </div>
+    </div>
+
+    <div class="glass">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <input id="search" placeholder="Search models (e.g. flash, llama, 70b, gpt, claude)..." />
+          <select id="provider-filter" style="max-width:170px;">
+            <option value="all">All providers</option>
+          </select>
+        </div>
+        <div class="chip-row">
+          <button class="chip active" data-filter="chat">Text / Chat Only</button>
+          <button class="chip" data-filter="pass">Tested PASS Only</button>
+          <button class="chip" data-filter="all">All Models</button>
+        </div>
+      </div>
+      <div id="count-info" class="notice" style="margin:0 0 10px;"></div>
+      <div class="list" id="model-list">
+        <div class="empty">Load <code>models_report.json</code> from GitHub Actions or fetch with your API key above.</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const URLS = {
+      groq: "https://api.groq.com/openai/v1",
+      nvidia: "https://integrate.api.nvidia.com/v1",
+      opencode: "https://api.opencode.ai/v1",
+      openai: "https://api.openai.com/v1"
+    };
+    const SKIP = ["whisper","embed","embedding","tts","dall-e","guard","moderation","audio","realtime","transcribe","speech","imagen","veo","sora","bge","rerank","clip","nv-embed","neva","kosmos","deplot","paligemma","vila","reward","parse","ocr","aqa"];
+
+    let models = [];
+    let filterMode = "chat";
+    let selected = null;
+    let directCreds = null;
+
+    const $ = (id) => document.getElementById(id);
+    const setStatus = (msg) => { $("status").textContent = msg || ""; };
+    const isChat = (id) => !SKIP.some((k) => id.toLowerCase().includes(k));
+
+    document.querySelectorAll(".tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        const tab = btn.dataset.tab;
+        $("panel-report").style.display = tab === "report" ? "" : "none";
+        $("panel-direct").style.display = tab === "direct" ? "" : "none";
+        setStatus("");
+      });
+    });
+
+    document.querySelectorAll(".chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        document.querySelectorAll(".chip").forEach((c) => c.classList.remove("active"));
+        chip.classList.add("active");
+        filterMode = chip.dataset.filter;
+        render();
+      });
+    });
+
+    $("search").addEventListener("input", render);
+    $("provider-filter").addEventListener("change", render);
+
+    const dz = $("dropzone");
+    const fi = $("file-input");
+    dz.addEventListener("click", () => fi.click());
+    dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("drag"); });
+    dz.addEventListener("dragleave", () => dz.classList.remove("drag"));
+    dz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dz.classList.remove("drag");
+      if (e.dataTransfer.files[0]) readReport(e.dataTransfer.files[0]);
+    });
+    fi.addEventListener("change", (e) => { if (e.target.files[0]) readReport(e.target.files[0]); });
+
+    function readReport(file) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const data = JSON.parse(reader.result);
+          const loaded = [];
+          (data.providers || []).forEach((p) => {
+            const testedMap = {};
+            (p.tested || []).forEach((t) => { testedMap[t.model] = t; });
+            (p.all_models || []).forEach((id) => {
+              const t = testedMap[id];
+              loaded.push({
+                provider: p.provider,
+                id,
+                chat: (p.chat_models || []).includes(id) || isChat(id),
+                ok: t ? t.ok : null,
+                latency_ms: t ? t.latency_ms : null,
+                error: t ? t.error : "",
+                recommended: p.recommended === id
+              });
+            });
+          });
+          models = loaded;
+          directCreds = null;
+          refreshProviderFilter();
+          const rec = models.find((m) => m.recommended);
+          if (rec) selectModel(rec);
+          setStatus(`Loaded ${models.length} models from ${file.name}.`);
+          render();
+        } catch (err) {
+          setStatus("Failed to parse report JSON: " + err.message);
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    $("fetch-btn").addEventListener("click", async () => {
+      const provider = $("provider").value;
+      const apiKey = $("api-key").value.trim();
+      const customBase = $("base-url").value.trim();
+      if (!apiKey) return setStatus("Paste an API key first.");
+      setStatus(`Fetching models from ${provider}...`);
+      try {
+        let list = [];
+        if (provider === "gemini") {
+          const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const d = await r.json();
+          list = (d.models || [])
+            .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"))
+            .map((m) => m.name.replace("models/", ""));
+        } else if (provider === "anthropic") {
+          const r = await fetch("https://api.anthropic.com/v1/models", {
+            headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }
+          });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const d = await r.json();
+          list = (d.data || []).map((m) => m.id);
+        } else {
+          const base = (customBase || URLS[provider]).replace(/\/+$/, "");
+          const r = await fetch(`${base}/models`, { headers: { Authorization: `Bearer ${apiKey}` } });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const d = await r.json();
+          list = (d.data || []).map((m) => m.id).filter(Boolean);
+        }
+        models = list.sort().map((id) => ({
+          provider,
+          id,
+          chat: isChat(id),
+          ok: null,
+          latency_ms: null,
+          error: "",
+          recommended: false
+        }));
+        directCreds = { provider, apiKey, customBase };
+        refreshProviderFilter();
+        setStatus(`Fetched ${models.length} models from ${provider}. Click "Test" on any model to verify JSON output.`);
+        render();
+      } catch (err) {
+        setStatus(`Direct fetch failed (${err.message}). If blocked by CORS, use Tab 1 (Discover & Test LLM Models GitHub Action).`);
+      }
+    });
+
+    async function probeModel(m) {
+      if (!directCreds || directCreds.provider !== m.provider) return;
+      setStatus(`Testing ${m.id}...`);
+      const t0 = performance.now();
+      try {
+        const prompt = 'Return ONLY valid JSON: {"ok": true, "title": "test"}';
+        let r;
+        if (m.provider === "gemini") {
+          r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m.id}:generateContent?key=${encodeURIComponent(directCreds.apiKey)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: { responseMimeType: "application/json" }
+            })
+          });
+        } else {
+          const base = (directCreds.customBase || URLS[m.provider]).replace(/\/+$/, "");
+          r = await fetch(`${base}/chat/completions`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${directCreds.apiKey}` },
+            body: JSON.stringify({ model: m.id, messages: [{ role: "user", content: prompt }] })
+          });
+        }
+        const ms = Math.round(performance.now() - t0);
+        if (!r.ok) {
+          const txt = await r.text();
+          m.ok = false; m.latency_ms = ms; m.error = `HTTP ${r.status}: ${txt.slice(0, 120)}`;
+        } else {
+          m.ok = true; m.latency_ms = ms; m.error = "";
+          selectModel(m);
+        }
+      } catch (err) {
+        m.ok = false; m.latency_ms = Math.round(performance.now() - t0); m.error = err.message;
+      }
+      setStatus(m.ok ? `PASS: ${m.id} (${m.latency_ms} ms)` : `FAIL: ${m.id} — ${m.error}`);
+      render();
+    }
+
+    function refreshProviderFilter() {
+      const sel = $("provider-filter");
+      const unique = [...new Set(models.map((m) => m.provider))];
+      sel.innerHTML = `<option value="all">All providers</option>` +
+        unique.map((p) => `<option value="${p}">${p}</option>`).join("");
+    }
+
+    function selectModel(m) {
+      selected = m;
+      $("selection-box").style.display = "flex";
+      $("selected-kv").textContent = `LLM_PROVIDER=${m.provider}   |   LLM_MODEL=${m.id}`;
+      render();
+    }
+
+    $("copy-provider").addEventListener("click", async () => {
+      if (!selected) return;
+      await navigator.clipboard.writeText(selected.provider);
+      setStatus(`Copied LLM_PROVIDER: ${selected.provider}`);
+    });
+    $("copy-model").addEventListener("click", async () => {
+      if (!selected) return;
+      await navigator.clipboard.writeText(selected.id);
+      setStatus(`Copied LLM_MODEL: ${selected.id}`);
+    });
+
+    function render() {
+      const q = $("search").value.trim().toLowerCase();
+      const pf = $("provider-filter").value;
+      const filtered = models.filter((m) => {
+        if (pf !== "all" && m.provider !== pf) return false;
+        if (q && !m.id.toLowerCase().includes(q) && !m.provider.toLowerCase().includes(q)) return false;
+        if (filterMode === "chat" && !m.chat) return false;
+        if (filterMode === "pass" && m.ok !== true) return false;
+        return true;
+      }).sort((a, b) => {
+        const score = (x) => (x.recommended ? -3 : x.ok === true ? -2 : x.ok === false ? 1 : 0);
+        return score(a) - score(b) || (a.latency_ms ?? 999999) - (b.latency_ms ?? 999999) || a.id.localeCompare(b.id);
+      });
+
+      $("count-info").textContent = models.length ? `Showing ${filtered.length} of ${models.length} models` : "";
+      const list = $("model-list");
+      if (!filtered.length) {
+        list.innerHTML = `<div class="empty">${models.length ? "No models match your filter." : "Load <code>models_report.json</code> from GitHub Actions or fetch with your API key above."}</div>`;
+        return;
+      }
+
+      list.innerHTML = "";
+      filtered.forEach((m) => {
+        const row = document.createElement("div");
+        row.className = "row" + (selected && selected.id === m.id && selected.provider === m.provider ? " selected" : "");
+        const left = document.createElement("div");
+        const idEl = document.createElement("div");
+        idEl.className = "model-id";
+        idEl.textContent = m.id;
+        left.appendChild(idEl);
+
+        const badges = document.createElement("div");
+        badges.className = "badges";
+        const pBadge = document.createElement("span");
+        pBadge.className = "badge prov";
+        pBadge.textContent = m.provider;
+        badges.appendChild(pBadge);
+
+        if (m.recommended) {
+          const b = document.createElement("span");
+          b.className = "badge ok";
+          b.textContent = "Recommended";
+          badges.appendChild(b);
+        }
+        if (m.ok === true) {
+          const b = document.createElement("span");
+          b.className = "badge ok";
+          b.textContent = `PASS • ${m.latency_ms} ms`;
+          badges.appendChild(b);
+        } else if (m.ok === false) {
+          const b = document.createElement("span");
+          b.className = "badge bad";
+          b.textContent = `FAIL • ${m.error || "error"}`.slice(0, 70);
+          badges.appendChild(b);
+        }
+        left.appendChild(badges);
+
+        const actions = document.createElement("div");
+        actions.className = "actions";
+        if (directCreds && directCreds.provider === m.provider && m.provider !== "anthropic") {
+          const tBtn = document.createElement("button");
+          tBtn.className = "btn btn-sm";
+          tBtn.textContent = "Test";
+          tBtn.onclick = () => probeModel(m);
+          actions.appendChild(tBtn);
+        }
+        const sBtn = document.createElement("button");
+        sBtn.className = "btn btn-sm btn-primary";
+        sBtn.textContent = selected && selected.id === m.id ? "Selected" : "Select";
+        sBtn.onclick = () => selectModel(m);
+        actions.appendChild(sBtn);
+
+        row.appendChild(left);
+        row.appendChild(actions);
+        list.appendChild(row);
+      });
+    }
+  </script>
+</body>
+</html>
