@@ -1,7 +1,15 @@
 #!/usr/bin/env python3
 """
-Multi-provider LLM client with dynamic model discovery and smart auto-fallback.
-Supports: gemini, groq, nvidia, opencode, openai, anthropic.
+Resilient multi-gateway LLM router with automatic failover & cooldown tracking.
+Supports native Gemini / Anthropic plus any OpenAI-compatible proxy or provider:
+  gemini, groq, nvidia, openrouter, nararouter, omnirouter, opencode, agnes, openai, custom.
+
+Env vars per provider <P> (uppercase):
+  <P>_API_KEY   - required to enable provider
+  <P>_BASE_URL  - optional override (required for custom proxies if no default)
+  <P>_MODEL     - optional model override
+Ordered chain:
+  LLM_CHAIN=gemini,nvidia,groq,nararouter,omnirouter,opencode,agnes,openrouter,openai,anthropic
 """
 import json
 import os
@@ -13,82 +21,62 @@ import urllib.request
 OPENAI_COMPATIBLE_URLS = {
     "groq": "https://api.groq.com/openai/v1",
     "nvidia": "https://integrate.api.nvidia.com/v1",
-    "opencode": os.environ.get("OPENCODE_BASE_URL", "https://api.opencode.ai/v1"),
+    "openrouter": "https://openrouter.ai/api/v1",
+    "nararouter": "https://api.nararouter.com/v1",
+    "omnirouter": "https://api.omnirouter.ai/v1",
+    "opencode": "https://api.opencode.ai/v1",
+    "agnes": "https://api.agnes.ai/v1",
     "openai": "https://api.openai.com/v1",
 }
 
 DEFAULT_MODELS = {
-    "gemini": [
-        "gemini-2.5-flash",
-        "gemini-2.0-flash",
-        "gemini-1.5-flash",
-        "gemini-2.5-pro",
-    ],
-    "groq": [
-        "llama-3.3-70b-versatile",
-        "llama-3.1-8b-instant",
-        "mixtral-8x7b-32768",
-    ],
-    "nvidia": [
-        "meta/llama-3.3-70b-instruct",
-        "meta/llama-3.1-70b-instruct",
-        "meta/llama-3.1-8b-instruct",
-        "deepseek-ai/deepseek-r1",
-    ],
-    "openai": [
-        "gpt-4o-mini",
-        "gpt-4.1-mini",
-        "gpt-4o",
-    ],
-    "anthropic": [
-        "claude-3-5-sonnet-latest",
-        "claude-3-7-sonnet-latest",
-        "claude-3-5-haiku-latest",
-    ],
+    "gemini": "gemini-2.5-flash",
+    "groq": "llama-3.3-70b-versatile",
+    "nvidia": "meta/llama-3.3-70b-instruct",
+    "openrouter": "google/gemini-2.5-flash",
+    "openai": "gpt-4o-mini",
+    "anthropic": "claude-3-5-sonnet-latest",
 }
 
-SKIP_KEYWORDS = (
-    "whisper",
-    "embed",
-    "embedding",
-    "tts",
-    "dall-e",
-    "guard",
-    "moderation",
-    "audio",
-    "realtime",
-    "transcribe",
-    "speech",
-    "imagen",
-    "veo",
-    "sora",
-    "bge",
-    "rerank",
-    "clip",
-    "nv-embed",
-    "neva",
-    "kosmos",
-    "deplot",
-    "paligemma",
-    "vila",
-    "reward",
-    "parse",
-    "ocr",
-    "aqa",
-)
+DEFAULT_CHAIN = [
+    "gemini",
+    "nvidia",
+    "groq",
+    "openrouter",
+    "nararouter",
+    "omnirouter",
+    "opencode",
+    "agnes",
+    "openai",
+    "anthropic",
+]
+
+# In-process cooldown map so a rate-limited/down gateway is skipped during the same run.
+_COOLDOWNS: dict[str, float] = {}
+
+
+def _env_key(provider: str, suffix: str) -> str:
+    return os.environ.get(f"{provider.upper()}_{suffix}", "").strip()
+
+
+def _base_url(provider: str) -> str:
+    return (_env_key(provider, "BASE_URL") or OPENAI_COMPATIBLE_URLS.get(provider, "")).rstrip("/")
 
 
 def _http_json(url: str, headers: dict, body: dict | None = None, timeout: int = 90) -> dict:
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = urllib.request.Request(
-        url, data=data, headers=headers, method="POST" if body is not None else "GET"
+        url,
+        data=data,
+        headers=headers,
+        method="POST" if body is not None else "GET",
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:500]
-        raise RuntimeError(f"LLM HTTP {exc.code} from {url.split('?')[0]}: {detail}") from exc
+        raise RuntimeError(f"HTTP {exc.code} from {url.split('?')[0]}: {detail}") from exc
 
 
 def _parse_json_text(text: str) -> dict:
@@ -97,42 +85,40 @@ def _parse_json_text(text: str) -> dict:
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
         cleaned = re.sub(r"\s*```$", "", cleaned).strip()
     try:
-        return json.loads(cleaned)
+        parsed = json.loads(cleaned)
     except json.JSONDecodeError:
         start = cleaned.find("{")
         end = cleaned.rfind("}")
-        if start != -1 and end > start:
-            return json.loads(cleaned[start : end + 1])
-        raise
-
-
-def is_text_chat_model(model_id: str) -> bool:
-    low = model_id.lower()
-    return not any(skip in low for skip in SKIP_KEYWORDS)
+        if start == -1 or end <= start:
+            raise
+        parsed = json.loads(cleaned[start : end + 1])
+    if not isinstance(parsed, dict):
+        raise ValueError("LLM did not return a JSON object")
+    return parsed
 
 
 def list_models(provider: str, api_key: str) -> list[str]:
-    provider = provider.lower()
+    provider = provider.lower().strip()
     if provider == "gemini":
         data = _http_json(
             f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}",
             headers={},
             timeout=30,
         )
-        return sorted(
+        return [
             m["name"].replace("models/", "")
             for m in data.get("models", [])
             if "generateContent" in m.get("supportedGenerationMethods", [])
-        )
+        ]
 
-    if provider in OPENAI_COMPATIBLE_URLS:
-        base = OPENAI_COMPATIBLE_URLS[provider].rstrip("/")
+    base = _base_url(provider)
+    if base and provider != "anthropic":
         data = _http_json(
             f"{base}/models",
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=30,
         )
-        return sorted(m["id"] for m in data.get("data", []) if m.get("id"))
+        return sorted(m["id"] for m in data.get("data", []) if "id" in m)
 
     if provider == "anthropic":
         data = _http_json(
@@ -140,57 +126,40 @@ def list_models(provider: str, api_key: str) -> list[str]:
             headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
             timeout=30,
         )
-        return sorted(m["id"] for m in data.get("data", []) if m.get("id"))
+        return [m["id"] for m in data.get("data", []) if "id" in m]
 
-    raise ValueError(f"Unsupported provider: {provider}")
+    raise ValueError(f"No base URL configured for provider '{provider}'")
 
 
-def _call_single_model(prompt: str, provider: str, api_key: str, model: str, timeout: int = 90) -> dict:
+def _pick_model(provider: str, api_key: str, override: str | None = None) -> str:
+    candidate = (override or "").strip() or _env_key(provider, "MODEL") or DEFAULT_MODELS.get(provider, "")
+    if candidate:
+        return candidate
+    models = list_models(provider, api_key)
+    if not models:
+        raise RuntimeError(f"No models returned for provider '{provider}'")
+    skip_tokens = ("whisper", "embed", "tts", "dall-e", "guard", "vision", "audio", "rerank", "moderation")
+    for m in models:
+        low = m.lower()
+        if not any(tok in low for tok in skip_tokens):
+            return m
+    return models[0]
+
+
+def generate_json(prompt: str, provider: str, api_key: str, model: str | None = None) -> dict:
+    provider = provider.lower().strip()
+    chosen_model = _pick_model(provider, api_key, model)
+
     if provider == "gemini":
         data = _http_json(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}",
+            f"https://generativelanguage.googleapis.com/v1beta/models/{chosen_model}:generateContent?key={api_key}",
             headers={"Content-Type": "application/json"},
             body={
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {"responseMimeType": "application/json"},
             },
-            timeout=timeout,
         )
         return _parse_json_text(data["candidates"][0]["content"]["parts"][0]["text"])
-
-    if provider in OPENAI_COMPATIBLE_URLS:
-        base = OPENAI_COMPATIBLE_URLS[provider].rstrip("/")
-        body = {
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "response_format": {"type": "json_object"},
-        }
-        try:
-            data = _http_json(
-                f"{base}/chat/completions",
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {api_key}",
-                },
-                body=body,
-                timeout=timeout,
-            )
-        except RuntimeError as exc:
-            # Some router models reject response_format=json_object; retry plain prompt once.
-            if "response_format" in str(exc).lower() or "400" in str(exc):
-                body.pop("response_format", None)
-                data = _http_json(
-                    f"{base}/chat/completions",
-                    headers={
-                        "Content-Type": "application/json",
-                        "Authorization": f"Bearer {api_key}",
-                    },
-                    body=body,
-                    timeout=timeout,
-                )
-            else:
-                raise
-        return _parse_json_text(data["choices"][0]["message"]["content"])
 
     if provider == "anthropic":
         data = _http_json(
@@ -201,78 +170,94 @@ def _call_single_model(prompt: str, provider: str, api_key: str, model: str, tim
                 "anthropic-version": "2023-06-01",
             },
             body={
-                "model": model,
-                "max_tokens": 1500,
+                "model": chosen_model,
+                "max_tokens": 4096,
                 "messages": [{"role": "user", "content": prompt}],
             },
-            timeout=timeout,
         )
         return _parse_json_text(data["content"][0]["text"])
 
-    raise ValueError(f"Unsupported provider: {provider}")
+    base = _base_url(provider)
+    if not base:
+        raise ValueError(f"No base URL configured for provider '{provider}'. Set {provider.upper()}_BASE_URL.")
 
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+    }
+    if provider == "openrouter":
+        headers["HTTP-Referer"] = os.environ.get("PUBLIC_BASE_URL", "https://github.com/santanuu94/3d-stick-animation")
+        headers["X-Title"] = "3D Stick Animation Pipeline"
 
-def test_model(provider: str, api_key: str, model: str, timeout: int = 25) -> dict:
-    """Quickly verify whether a model responds with valid JSON."""
-    t0 = time.monotonic()
+    payload = {
+        "model": chosen_model,
+        "messages": [
+            {"role": "system", "content": "Return ONLY a valid JSON object. No markdown, no explanation."},
+            {"role": "user", "content": prompt},
+        ],
+        "response_format": {"type": "json_object"},
+    }
     try:
-        res = _call_single_model(
-            'Return ONLY valid JSON: {"ok": true, "title": "test"}',
-            provider.lower(),
-            api_key,
-            model,
-            timeout=timeout,
-        )
-        ms = int((time.monotonic() - t0) * 1000)
-        ok = isinstance(res, dict) and bool(res)
-        return {"model": model, "ok": ok, "latency_ms": ms, "error": "" if ok else "Empty JSON"}
-    except Exception as exc:
-        ms = int((time.monotonic() - t0) * 1000)
-        return {"model": model, "ok": False, "latency_ms": ms, "error": str(exc)[:220]}
+        data = _http_json(f"{base}/chat/completions", headers=headers, body=payload)
+    except RuntimeError as exc:
+        # Some proxy gateways reject response_format; retry once without it.
+        if "HTTP 400" in str(exc) or "HTTP 422" in str(exc):
+            payload.pop("response_format", None)
+            data = _http_json(f"{base}/chat/completions", headers=headers, body=payload)
+        else:
+            raise
+    return _parse_json_text(data["choices"][0]["message"]["content"])
 
 
-def candidate_models(provider: str, api_key: str, preferred: str | None = None, limit: int = 6) -> list[str]:
-    seen: list[str] = []
-
-    def add(m: str | None) -> None:
-        if m and m.strip() and m.strip() not in seen:
-            seen.append(m.strip())
-
-    add(preferred)
-    for m in DEFAULT_MODELS.get(provider, []):
-        add(m)
-
-    try:
-        discovered = [m for m in list_models(provider, api_key) if is_text_chat_model(m)]
-        # Prefer instruct/chat/flash/70b models first for scriptwriting quality
-        discovered.sort(
-            key=lambda m: (
-                0 if any(k in m.lower() for k in ("flash", "instruct", "versatile", "sonnet", "gpt-4o-mini")) else 1,
-                m,
-            )
-        )
-        for m in discovered:
-            add(m)
-    except Exception:
-        pass
-
-    return seen[:limit]
+def get_chain() -> list[str]:
+    raw_chain = os.environ.get("LLM_CHAIN", "").strip()
+    if raw_chain:
+        chain = [p.strip().lower() for p in raw_chain.split(",") if p.strip()]
+    else:
+        chain = list(DEFAULT_CHAIN)
+    preferred = os.environ.get("LLM_PROVIDER", "").strip().lower()
+    if preferred:
+        chain = [preferred] + [p for p in chain if p != preferred]
+    return chain
 
 
-def generate_json(prompt: str, provider: str, api_key: str, model: str | None = None) -> dict:
-    provider = provider.lower()
-    candidates = candidate_models(provider, api_key, preferred=model, limit=8)
+def configured_providers() -> list[str]:
+    return [p for p in get_chain() if _env_key(p, "API_KEY")]
+
+
+def generate_json_with_failover(
+    prompt: str,
+    required_keys: tuple[str, ...] = (),
+    cooldown_seconds: int = 120,
+) -> tuple[dict, str]:
+    """
+    Try every configured provider in LLM_CHAIN until one returns valid JSON
+    containing all required_keys. Returns (parsed_dict, provider_used).
+    """
+    now = time.time()
+    errors: list[str] = []
+    candidates = configured_providers()
     if not candidates:
-        raise RuntimeError(f"No usable models found for provider {provider}")
+        raise RuntimeError(
+            "No LLM API keys configured. Set at least one of: "
+            + ", ".join(f"{p.upper()}_API_KEY" for p in DEFAULT_CHAIN)
+        )
 
-    errors = []
-    for cand in candidates:
+    global_model = os.environ.get("LLM_MODEL", "").strip() or None
+    for provider in candidates:
+        if _COOLDOWNS.get(provider, 0) > now:
+            errors.append(f"{provider}: skipped (cooldown)")
+            continue
+        api_key = _env_key(provider, "API_KEY")
+        model_override = _env_key(provider, "MODEL") or (global_model if provider == os.environ.get("LLM_PROVIDER", "").strip().lower() else None)
         try:
-            print(f"[llm] Trying {provider} model: {cand}", flush=True)
-            return _call_single_model(prompt, provider, api_key, cand)
+            result = generate_json(prompt, provider, api_key, model_override)
+            missing = [k for k in required_keys if k not in result]
+            if missing:
+                raise ValueError(f"JSON missing required keys: {missing}")
+            return result, provider
         except Exception as exc:
-            msg = str(exc)[:240]
-            print(f"[llm] Model {cand} failed: {msg}", flush=True)
-            errors.append(f"{cand}: {msg}")
+            _COOLDOWNS[provider] = time.time() + cooldown_seconds
+            errors.append(f"{provider}: {str(exc)[:220]}")
 
-    raise RuntimeError(f"All {provider} models failed:\n" + "\n".join(errors))
+    raise RuntimeError("All LLM providers failed:\n  - " + "\n  - ".join(errors))

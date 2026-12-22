@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Stickman 3D Studio Preview</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@800&display=swap" rel="stylesheet" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0b0e14;
+      color: #f3f5f8;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    #stage {
+      width: min(100vw, 56.25vh);
+      height: min(100vh, 177.78vw);
+      position: relative;
+      background: #000;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.7);
+    }
+    body.export-mode #stage {
+      width: 1080px;
+      height: 1920px;
+      box-shadow: none;
+    }
+    body.export-mode #hud { display: none !important; }
+    #hud {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(12, 16, 24, 0.86);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 12px;
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+    }
+    button {
+      background: #2f5fd0;
+      color: #fff;
+      border: 0;
+      border-radius: 8px;
+      padding: 6px 12px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    input[type="range"] { width: 220px; }
+  </style>
+</head>
+<body>
+  <div id="stage"></div>
+  <div id="hud">
+    <button id="playBtn">Play</button>
+    <input id="scrub" type="range" min="0" max="100" value="0" />
+    <span id="info">0 / 0</span>
+  </div>
+
+  <script type="module">
+    import { StickmanEngine } from './engine/renderer.js';
+
+    const params = new URLSearchParams(location.search);
+    const filmUrl = params.get('film') || './films/demo/film.json';
+    const isExport = params.get('export') === '1';
+    const width = parseInt(params.get('w') || '1080', 10);
+    const height = parseInt(params.get('h') || '1920', 10);
+    if (isExport) document.body.classList.add('export-mode');
+
+    const res = await fetch(filmUrl);
+    if (!res.ok) throw new Error(`Failed to load film.json: ${filmUrl}`);
+    const film = await res.json();
+
+    const engine = new StickmanEngine(document.getElementById('stage'), film, { width, height });
+
+    // Deterministic export hooks used by studio/export.mjs
+    window.__ENGINE__ = engine;
+    window.__TOTAL_FRAMES__ = engine.totalFrames;
+    window.__FPS__ = engine.fps;
+    window.__RENDER_FRAME__ = (i) => engine.renderFrame(i);
+    window.__READY__ = true;
+
+    const scrub = document.getElementById('scrub');
+    const info = document.getElementById('info');
+    const playBtn = document.getElementById('playBtn');
+    scrub.max = String(engine.totalFrames - 1);
+
+    let frame = 0;
+    let playing = false;
+    function draw(i) {
+      frame = Math.max(0, Math.min(engine.totalFrames - 1, i));
+      const meta = engine.renderFrame(frame);
+      scrub.value = String(frame);
+      info.textContent = `${frame}/${engine.totalFrames - 1} · ${meta.shotId}`;
+    }
+
+    draw(0);
+
+    playBtn.addEventListener('click', () => {
+      playing = !playing;
+      playBtn.textContent = playing ? 'Pause' : 'Play';
+    });
+    scrub.addEventListener('input', (e) => {
+      playing = false;
+      playBtn.textContent = 'Play';
+      draw(parseInt(e.target.value, 10));
+    });
+
+    if (!isExport) {
+      let last = performance.now();
+      function loop(now) {
+        if (playing && now - last >= 1000 / engine.fps) {
+          draw((frame + 1) % engine.totalFrames);
+          last = now;
+        }
+        requestAnimationFrame(loop);
+      }
+      requestAnimationFrame(loop);
+    }
+  </script>
+</body>
+</html>

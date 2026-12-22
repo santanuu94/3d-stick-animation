@@ -1,0 +1,130 @@
+{
+  "slug": "demo",
+  "title": "Why The Vault Guard Never Opened Door 7",
+  "fps": 30,
+  "width": 1080,
+  "height": 1920,
+  "words": [
+    {"w": "Every", "t0": 0.0, "t1": 0.35},
+    {"w": "night", "t0": 0.35, "t1": 0.7},
+    {"w": "he", "t0": 0.7, "t1": 0.95},
+    {"w": "heard", "t0": 0.95, "t1": 1.3},
+    {"w": "knocking", "t0": 1.3, "t1": 1.8, "emphasis": true},
+    {"w": "under", "t0": 1.8, "t1": 2.15},
+    {"w": "the", "t0": 2.15, "t1": 2.35},
+    {"w": "floor.", "t0": 2.35, "t1": 2.9},
+    {"w": "The", "t0": 3.0, "t1": 3.25},
+    {"w": "rules", "t0": 3.25, "t1": 3.6},
+    {"w": "said:", "t0": 3.6, "t1": 4.0},
+    {"w": "never", "t0": 4.0, "t1": 4.45, "emphasis": true},
+    {"w": "look", "t0": 4.45, "t1": 4.8},
+    {"w": "down.", "t0": 4.8, "t1": 5.35},
+    {"w": "Control", "t0": 5.45, "t1": 5.9},
+    {"w": "checked", "t0": 5.9, "t1": 6.3},
+    {"w": "every", "t0": 6.3, "t1": 6.65},
+    {"w": "camera.", "t0": 6.65, "t1": 7.2},
+    {"w": "Nothing.", "t0": 7.2, "t1": 7.85},
+    {"w": "So", "t0": 8.0, "t1": 8.25},
+    {"w": "he", "t0": 8.25, "t1": 8.5},
+    {"w": "dug", "t0": 8.5, "t1": 8.9},
+    {"w": "straight", "t0": 8.9, "t1": 9.4},
+    {"w": "through.", "t0": 9.4, "t1": 10.0},
+    {"w": "Right", "t0": 10.2, "t1": 10.6},
+    {"w": "into", "t0": 10.6, "t1": 10.95},
+    {"w": "Vault", "t0": 10.95, "t1": 11.4},
+    {"w": "07.", "t0": 11.4, "t1": 12.1, "emphasis": true},
+    {"w": "Half", "t0": 12.2, "t1": 12.6},
+    {"w": "the", "t0": 12.6, "t1": 12.85},
+    {"w": "gold", "t0": 12.85, "t1": 13.3},
+    {"w": "was", "t0": 13.3, "t1": 13.6},
+    {"w": "already", "t0": 13.6, "t1": 14.15},
+    {"w": "gone.", "t0": 14.15, "t1": 14.9}
+  ],
+  "cast": {
+    "pip": {
+      "body": "bean",
+      "color": "#f5c518",
+      "hair": "tuft-brown",
+      "extras": ["nametag:PIP"]
+    },
+    "chief": {
+      "body": "capsule-tall",
+      "color": "#2f5fd0",
+      "hair": "cap-guard",
+      "extras": ["mustache"]
+    },
+    "maya": {
+      "body": "pear",
+      "color": "#2fb5a6",
+      "hair": "side-part-black",
+      "extras": []
+    }
+  },
+  "shots": [
+    {
+      "id": "s01_hook",
+      "t0": 0.0,
+      "t1": 2.95,
+      "set": "cell",
+      "setOpts": {"window": "night", "hole": true, "sign": "LIGHTS OUT"},
+      "lighting": "night-cell-moon",
+      "camera": {"move": "pushIn", "from": [0, 1.55, 4.4], "to": [0.15, 1.35, 3.65], "lookAt": [0.1, 1.05, -0.4], "lens": 38},
+      "actors": [
+        {"id": "pip", "pos": [-0.35, 0, -0.25], "pose": "sneak", "faces": [{"at": 0.0, "face": "suspicious"}, {"at": 1.3, "face": "shock", "extras": ["sweat-drop"]}]}
+      ],
+      "fx": [{"type": "embers", "count": 55}]
+    },
+    {
+      "id": "s02_rule",
+      "t0": 2.95,
+      "t1": 5.4,
+      "set": "cell",
+      "setOpts": {"window": "day", "hole": false, "sign": "NO DIGGING"},
+      "lighting": "day-interior-window",
+      "camera": {"move": "arcLeft", "from": [-0.4, 1.45, 4.2], "to": [0.25, 1.38, 3.7], "lookAt": [0, 1.18, -0.2], "lens": 42},
+      "actors": [
+        {"id": "chief", "pos": [-0.65, 0, -0.2], "pose": "point", "faces": [{"at": 0.0, "face": "angry"}, {"at": 1.1, "face": "shout"}]},
+        {"id": "pip", "pos": [0.75, 0, -0.35], "pose": "shrug", "faces": [{"at": 0.0, "face": "smug"}, {"at": 1.4, "face": "worried"}]}
+      ],
+      "fx": [{"type": "dust", "count": 70}]
+    },
+    {
+      "id": "s03_control",
+      "t0": 5.4,
+      "t1": 7.95,
+      "set": "control",
+      "setOpts": {"sign": "SECURITY HUB"},
+      "lighting": "control-room-blue",
+      "camera": {"move": "pushIn", "from": [0.5, 1.65, 4.6], "to": [-0.2, 1.5, 3.8], "lookAt": [0, 1.5, -1.5], "lens": 36},
+      "actors": [
+        {"id": "maya", "pos": [0.0, 0, -0.3], "pose": "hand-on-hip", "faces": [{"at": 0.0, "face": "suspicious"}, {"at": 1.6, "face": "smug"}]}
+      ],
+      "fx": [{"type": "sparkles", "count": 40}]
+    },
+    {
+      "id": "s04_cross_section",
+      "t0": 7.95,
+      "t1": 10.15,
+      "set": "cross-section",
+      "setOpts": {"leftSign": "CELL 04", "rightSign": "VAULT 07"},
+      "lighting": "exterior-sunny",
+      "camera": {"move": "revealPullback", "from": [-0.6, 0.4, 5.2], "to": [0.2, 0.9, 8.6], "lookAt": [0, 0.2, -0.2], "lens": 34},
+      "actors": [],
+      "fx": [{"type": "leaves", "count": 45}]
+    },
+    {
+      "id": "s05_vault_payoff",
+      "t0": 10.15,
+      "t1": 15.1,
+      "set": "vault",
+      "setOpts": {"sign": "VAULT 07"},
+      "lighting": "vault-gold",
+      "camera": {"move": "arcRight", "from": [0.3, 1.45, 4.35], "to": [-0.35, 1.4, 3.5], "lookAt": [0, 1.25, -0.6], "lens": 38},
+      "actors": [
+        {"id": "pip", "pos": [-0.25, 0, -0.15], "pose": "shout-with-fist-up", "faces": [{"at": 0.0, "face": "happy"}, {"at": 2.4, "face": "shock", "extras": ["stress-lines"]}]},
+        {"id": "chief", "pos": [0.95, 0, -0.5], "pose": "facepalm", "faces": [{"at": 0.0, "face": "angry"}, {"at": 2.0, "face": "worried", "extras": ["sweat-drop"]}]}
+      ],
+      "fx": [{"type": "sparkles", "count": 90}]
+    }
+  ]
+}
