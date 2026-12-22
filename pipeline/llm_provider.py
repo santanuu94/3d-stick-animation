@@ -30,12 +30,10 @@ OPENAI_COMPATIBLE_URLS = {
 }
 
 DEFAULT_MODELS = {
-    "gemini": "gemini-2.5-flash",
+    "gemini": "gemini-3.5-flash-lite",
     "groq": "llama-3.3-70b-versatile",
-    "nvidia": "meta/llama-3.3-70b-instruct",
     "openrouter": "google/gemini-2.5-flash",
     "openai": "gpt-4o-mini",
-    "anthropic": "claude-3-5-sonnet-latest",
 }
 
 DEFAULT_CHAIN = [
@@ -251,7 +249,23 @@ def generate_json_with_failover(
         api_key = _env_key(provider, "API_KEY")
         model_override = _env_key(provider, "MODEL") or (global_model if provider == os.environ.get("LLM_PROVIDER", "").strip().lower() else None)
         try:
-            result = generate_json(prompt, provider, api_key, model_override)
+            try:
+                result = generate_json(prompt, provider, api_key, model_override)
+            except RuntimeError as first_exc:
+                msg = str(first_exc)
+                # If a hardcoded default model was retired (404 / 410), auto-discover a live model and retry once.
+                if ("HTTP 404" in msg or "HTTP 410" in msg) and not model_override:
+                    live_models = list_models(provider, api_key)
+                    skip_tokens = ("whisper", "embed", "tts", "dall-e", "guard", "vision", "audio", "rerank", "moderation")
+                    picked = next(
+                        (m for m in live_models if not any(tok in m.lower() for tok in skip_tokens)),
+                        live_models[0] if live_models else None,
+                    )
+                    if not picked:
+                        raise
+                    result = generate_json(prompt, provider, api_key, picked)
+                else:
+                    raise
             missing = [k for k in required_keys if k not in result]
             if missing:
                 raise ValueError(f"JSON missing required keys: {missing}")
