@@ -1,4 +1,7 @@
 id,topic,status,title,video_path,updated_at,notes
-1,Why do airplanes fly at 35000 feet?,PENDING,,,,
+1,Why do airplanes fly at 35000 feet?,FAILED,,,2026-12-22T04:28:53.221223+00:00,"LLM HTTP 404 from https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent: {
+  ""error"": {
+    ""code"": 404,
+    ""message"": ""This model models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite for the late"
 2,What if the Earth stopped spinning for 5 seconds?,PENDING,,,,
 3,How did a man survive 438 days lost at sea?,PENDING,,,,
