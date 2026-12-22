@@ -1,7 +1,7 @@
 name: Auto YouTube Shorts Pipeline
 
 on:
-  # Runs twice daily: 12:30 PM IST (07:00 UTC) and 7:30 PM IST (14:00 UTC)
+  # Runs twice daily automatically: 12:30 PM IST (07:00 UTC) and 7:30 PM IST (14:00 UTC)
   schedule:
     - cron: "0 7,14 * * *"
 
@@ -27,6 +27,10 @@ on:
           - Video
           - Preview
         default: Video
+      shards:
+        description: "Parallel GitHub runners to split frames across"
+        type: string
+        default: "4"
 
   # Optional trigger from Zapier Webhooks (POST /repos/<owner>/<repo>/dispatches)
   repository_dispatch:
@@ -40,29 +44,109 @@ concurrency:
   group: auto-shorts-pipeline
   cancel-in-progress: false
 
+env:
+  LLM_PROVIDER: ${{ vars.LLM_PROVIDER || 'gemini' }}
+  LLM_MODEL: ${{ vars.LLM_MODEL || '' }}
+  KOKORO_VOICE: ${{ vars.KOKORO_VOICE || 'hf_alpha' }}
+  VIDEO: ${{ inputs.video || vars.VIDEO || '01_example' }}
+  REMOTION_COMP: ${{ inputs.remotion_comp || vars.REMOTION_COMP || 'Video' }}
+  REMOTION_LOOK: ${{ vars.REMOTION_LOOK || 'lite' }}
+  REMOTION_CONCURRENCY: ${{ vars.REMOTION_CONCURRENCY || '2' }}
+  REMOTION_GL: ${{ vars.REMOTION_GL || '' }}
+  RENDER_SHARDS: ${{ inputs.shards || vars.RENDER_SHARDS || '4' }}
+  YOUTUBE_PRIVACY: ${{ vars.YOUTUBE_PRIVACY || 'private' }}
+
 jobs:
-  generate-short:
+  # ---------------------------------------------------------------------------
+  # Stage 1: Pick topic, write Hinglish script (auto-fallback), generate TTS
+  # ---------------------------------------------------------------------------
+  prepare:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
+    outputs:
+      has_topic: ${{ steps.plan.outputs.has_topic }}
+      run_id: ${{ steps.plan.outputs.run_id }}
+      total_frames: ${{ steps.plan.outputs.total_frames }}
+      shards_json: ${{ steps.plan.outputs.shards_json }}
 
     env:
-      LLM_PROVIDER: ${{ vars.LLM_PROVIDER || 'gemini' }}
-      LLM_MODEL: ${{ vars.LLM_MODEL || '' }}
-      KOKORO_VOICE: ${{ vars.KOKORO_VOICE || 'hf_alpha' }}
-      VIDEO: ${{ inputs.video || vars.VIDEO || '01_example' }}
-      REMOTION_COMP: ${{ inputs.remotion_comp || vars.REMOTION_COMP || 'Video' }}
-      REMOTION_LOOK: ${{ vars.REMOTION_LOOK || 'lite' }}
-      REMOTION_CONCURRENCY: ${{ vars.REMOTION_CONCURRENCY || '1' }}
-      REMOTION_GL: ${{ vars.REMOTION_GL || '' }}
-      YOUTUBE_PRIVACY: ${{ vars.YOUTUBE_PRIVACY || 'private' }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
       OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      ZAPIER_WEBHOOK_URL: ${{ secrets.ZAPIER_WEBHOOK_URL }}
-      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: pipeline/requirements.txt
+
+      - name: Install ffmpeg & espeak-ng (for Kokoro Hindi TTS)
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg espeak-ng
+
+      - name: Cache HuggingFace / Kokoro model weights
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: kokoro-hf-${{ runner.os }}
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r pipeline/requirements.txt
+
+      - name: Verify an LLM API key secret exists
+        run: |
+          if [ -z "${GEMINI_API_KEY}${GROQ_API_KEY}${NVIDIA_API_KEY}${OPENCODE_API_KEY}${OPENAI_API_KEY}${ANTHROPIC_API_KEY}" ]; then
+            echo "::error::No LLM API key secret found! Add GEMINI_API_KEY (or GROQ_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY) in Repo Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Generate script, voiceover (-14 LUFS), and parallel shard plan
+        id: plan
+        run: |
+          ARGS="--shards ${RENDER_SHARDS}"
+          if [ -n "${{ inputs.topic_id }}" ]; then
+            ARGS="$ARGS --topic-id ${{ inputs.topic_id }}"
+          fi
+          python pipeline/plan_run.py $ARGS
+
+      - name: Upload run bundle (script, metadata, voiceover, plan)
+        if: steps.plan.outputs.has_topic == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: run-bundle-${{ steps.plan.outputs.run_id }}-${{ github.run_number }}
+          path: |
+            out/runs/run_${{ steps.plan.outputs.run_id }}/script.txt
+            out/runs/run_${{ steps.plan.outputs.run_id }}/metadata.json
+            out/runs/run_${{ steps.plan.outputs.run_id }}/voice.wav
+            out/runs/run_${{ steps.plan.outputs.run_id }}/voice_clean.mp3
+            out/runs/run_${{ steps.plan.outputs.run_id }}/plan.json
+          retention-days: 3
+
+  # ---------------------------------------------------------------------------
+  # Stage 2: Render frames in PARALLEL across multiple GitHub Actions runners
+  # ---------------------------------------------------------------------------
+  render:
+    needs: prepare
+    if: needs.prepare.outputs.has_topic == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ${{ fromJson(needs.prepare.outputs.shards_json) }}
 
     steps:
       - name: Checkout repository
@@ -76,19 +160,11 @@ jobs:
           node-version: "22"
           cache: "npm"
 
-      - name: Setup Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: "pip"
-          cache-dependency-path: pipeline/requirements.txt
-
-      - name: Install system packages (ffmpeg, espeak-ng, Chromium deps)
+      - name: Install headless Chromium dependencies for Remotion
         run: |
           sudo apt-get update -y
           sudo apt-get install -y \
             ffmpeg \
-            espeak-ng \
             libnss3 \
             libatk1.0-0 \
             libatk-bridge2.0-0 \
@@ -116,71 +192,121 @@ jobs:
             sudo apt-get install -y libasound2
           fi
 
-      - name: Cache HuggingFace / Kokoro model weights
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/huggingface
-          key: kokoro-hf-${{ runner.os }}
-
-      - name: Install Python dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r pipeline/requirements.txt
-
       - name: Install Node.js dependencies
         run: npm ci
 
-      - name: Check that an LLM API key secret is configured
+      - name: Render assigned frame shard (${{ matrix.shard.start }}-${{ matrix.shard.end }})
         run: |
-          if [ -z "${GEMINI_API_KEY}${GROQ_API_KEY}${NVIDIA_API_KEY}${OPENCODE_API_KEY}${OPENAI_API_KEY}${ANTHROPIC_API_KEY}" ]; then
-            echo "::error::No LLM API key secret found! Add GEMINI_API_KEY (or GROQ_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY) in Repo Settings -> Secrets and variables -> Actions."
-            exit 1
+          mkdir -p out/chunks
+          CHUNK="out/chunks/chunk_${{ matrix.shard.index }}.mp4"
+          GL_FLAG=""
+          if [ -n "$REMOTION_GL" ]; then
+            GL_FLAG="--gl=$REMOTION_GL"
           fi
+          npx remotion render src/index.ts "$REMOTION_COMP" "$CHUNK" \
+            --codec h264 \
+            --muted \
+            --frames="${{ matrix.shard.start }}-${{ matrix.shard.end }}" \
+            --concurrency="$REMOTION_CONCURRENCY" \
+            $GL_FLAG
 
-      - name: Run Shorts pipeline (generate, render, review)
-        id: run_pipeline
-        run: |
-          ARGS="--dry-run"
-          if [ -n "${{ inputs.topic_id }}" ]; then
-            ARGS="$ARGS --topic-id ${{ inputs.topic_id }}"
-          fi
-          python pipeline/auto_shorts.py $ARGS
-
-      - name: Locate latest rendered Short
-        id: find_output
-        if: always()
-        run: |
-          LATEST_MP4="$(ls -1t out/runs/run_*/final.mp4 2>/dev/null | head -n 1 || true)"
-          if [ -n "$LATEST_MP4" ]; then
-            RUN_DIR="$(dirname "$LATEST_MP4")"
-            RUN_ID="$(basename "$RUN_DIR" | sed 's/^run_//')"
-            echo "mp4_path=$LATEST_MP4" >> "$GITHUB_OUTPUT"
-            echo "run_dir=$RUN_DIR" >> "$GITHUB_OUTPUT"
-            echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
-            echo "Found $LATEST_MP4 (topic #$RUN_ID)"
-          else
-            echo "No final.mp4 produced."
-          fi
-
-      - name: Upload rendered outputs as workflow artifact
-        if: always() && steps.find_output.outputs.run_dir != ''
+      - name: Upload rendered video chunk
         uses: actions/upload-artifact@v4
         with:
-          name: shorts-run-${{ steps.find_output.outputs.run_id }}-${{ github.run_number }}
+          name: chunk-${{ matrix.shard.index }}-${{ github.run_number }}
+          path: out/chunks/chunk_${{ matrix.shard.index }}.mp4
+          retention-days: 1
+
+  # ---------------------------------------------------------------------------
+  # Stage 3: Stitch chunks with FFmpeg, mux voiceover, review, publish & commit
+  # ---------------------------------------------------------------------------
+  finish:
+    needs: [prepare, render]
+    if: needs.prepare.outputs.has_topic == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      ZAPIER_WEBHOOK_URL: ${{ secrets.ZAPIER_WEBHOOK_URL }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg
+
+      - name: Download run bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: run-bundle-${{ needs.prepare.outputs.run_id }}-${{ github.run_number }}
+          path: out/runs/run_${{ needs.prepare.outputs.run_id }}
+
+      - name: Download all video chunks
+        uses: actions/download-artifact@v4
+        with:
+          pattern: chunk-*-${{ github.run_number }}
+          path: out/chunks
+          merge-multiple: true
+
+      - name: Concatenate shards and mux -14 LUFS voiceover (FFmpeg)
+        run: |
+          RUN_ID="${{ needs.prepare.outputs.run_id }}"
+          RUN_DIR="out/runs/run_${RUN_ID}"
+          mkdir -p "$RUN_DIR"
+
+          # Order chunk_0.mp4, chunk_1.mp4, ... numerically
+          : > out/chunks/concat.txt
+          for f in $(ls out/chunks/chunk_*.mp4 | sort -V); do
+            echo "file '$(pwd)/$f'" >> out/chunks/concat.txt
+          done
+          cat out/chunks/concat.txt
+
+          ffmpeg -y -loglevel error -f concat -safe 0 -i out/chunks/concat.txt -c copy "$RUN_DIR/video_raw.mp4"
+          ffmpeg -y -loglevel error \
+            -i "$RUN_DIR/video_raw.mp4" \
+            -i "$RUN_DIR/voice.wav" \
+            -map 0:v -map 1:a \
+            -c:v copy -c:a aac -b:a 192k \
+            -shortest "$RUN_DIR/final.mp4"
+
+      - name: Run automated quality review
+        id: review
+        continue-on-error: true
+        run: |
+          RUN_DIR="out/runs/run_${{ needs.prepare.outputs.run_id }}"
+          python pipeline/review_video.py "$RUN_DIR/final.mp4" > "$RUN_DIR/review.json"
+          cat "$RUN_DIR/review.json"
+
+      - name: Upload final Short artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shorts-run-${{ needs.prepare.outputs.run_id }}-${{ github.run_number }}
           path: |
-            ${{ steps.find_output.outputs.run_dir }}/final.mp4
-            ${{ steps.find_output.outputs.run_dir }}/metadata.json
-            ${{ steps.find_output.outputs.run_dir }}/script.txt
-            ${{ steps.find_output.outputs.run_dir }}/voice_clean.mp3
-          if-no-files-found: ignore
+            out/runs/run_${{ needs.prepare.outputs.run_id }}/final.mp4
+            out/runs/run_${{ needs.prepare.outputs.run_id }}/metadata.json
+            out/runs/run_${{ needs.prepare.outputs.run_id }}/script.txt
+            out/runs/run_${{ needs.prepare.outputs.run_id }}/voice_clean.mp3
+            out/runs/run_${{ needs.prepare.outputs.run_id }}/review.json
           retention-days: 14
 
       - name: Publish MP4 to GitHub Release & trigger Zapier
-        if: success() && steps.find_output.outputs.mp4_path != '' && inputs.dry_run != true
+        id: publish
+        if: steps.review.outcome == 'success' && inputs.dry_run != true
         run: |
-          RUN_ID="${{ steps.find_output.outputs.run_id }}"
-          RUN_DIR="${{ steps.find_output.outputs.run_dir }}"
-          MP4_PATH="${{ steps.find_output.outputs.mp4_path }}"
+          RUN_ID="${{ needs.prepare.outputs.run_id }}"
+          RUN_DIR="out/runs/run_${RUN_ID}"
+          MP4_PATH="${RUN_DIR}/final.mp4"
           TAG="shorts-run-${RUN_ID}-${{ github.run_number }}"
 
           TITLE="$(python -c "import json; print(json.load(open('$RUN_DIR/metadata.json', encoding='utf-8'))['title'])")"
@@ -189,7 +315,7 @@ jobs:
 
           gh release create "$TAG" "$MP4_PATH" \
             --title "$TITLE" \
-            --notes "Automated YouTube Short for topic #${RUN_ID} (run #${{ github.run_number }})"
+            --notes "Automated YouTube Short for topic #${RUN_ID} (parallel GH Actions run #${{ github.run_number }})"
 
           VIDEO_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/final.mp4"
           echo "Published asset URL: $VIDEO_URL"
@@ -201,20 +327,54 @@ jobs:
             --privacy "${YOUTUBE_PRIVACY:-private}" \
             --video-url "$VIDEO_URL" \
             --review-passed \
-            --review-summary "GitHub Actions run #${{ github.run_number }} passed all gates."
+            --review-summary "Parallel GH Actions run #${{ github.run_number }} passed all gates."
 
-          python - "$RUN_ID" "$VIDEO_URL" <<'PY'
-          import csv, sys
+          echo "video_url=$VIDEO_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Update pipeline/topics.csv and push back to main
+        if: always()
+        run: |
+          RUN_ID="${{ needs.prepare.outputs.run_id }}"
+          RUN_DIR="out/runs/run_${RUN_ID}"
+          REVIEW_OK="${{ steps.review.outcome }}"
+          PUBLISH_OK="${{ steps.publish.outcome }}"
+          VIDEO_URL="${{ steps.publish.outputs.video_url }}"
+          DRY_RUN="${{ inputs.dry_run }}"
+
+          python - "$RUN_ID" "$RUN_DIR" "$REVIEW_OK" "$PUBLISH_OK" "$VIDEO_URL" "$DRY_RUN" <<'PY'
+          import csv, json, os, sys
           from datetime import datetime, timezone
 
-          run_id, video_url = sys.argv[1], sys.argv[2]
+          run_id, run_dir, review_ok, publish_ok, video_url, dry_run = sys.argv[1:7]
+          title, notes = "", ""
+          meta_path = os.path.join(run_dir, "metadata.json")
+          rev_path = os.path.join(run_dir, "review.json")
+          if os.path.isfile(meta_path):
+              title = json.load(open(meta_path, encoding="utf-8")).get("title", "")
+          if os.path.isfile(rev_path):
+              notes = json.load(open(rev_path, encoding="utf-8")).get("summary", "")
+
+          if review_ok != "success":
+              status = "FAILED"
+              notes = notes or "Quality review failed."
+          elif publish_ok == "success" and video_url:
+              status = "PUBLISHED"
+              notes = f"Published via GH Actions: {video_url}"
+          elif dry_run == "true":
+              status = "READY"
+          else:
+              status = "READY"
+
           path = "pipeline/topics.csv"
           with open(path, "r", encoding="utf-8", newline="") as f:
               rows = list(csv.DictReader(f))
           for r in rows:
               if r["id"].strip() == run_id:
-                  r["status"] = "PUBLISHED"
-                  r["notes"] = f"Published via GH Actions: {video_url}"
+                  r["status"] = status
+                  if title:
+                      r["title"] = title
+                  r["video_path"] = os.path.join(run_dir, "final.mp4")
+                  r["notes"] = notes[:300]
                   r["updated_at"] = datetime.now(timezone.utc).isoformat()
           fieldnames = ["id", "topic", "status", "title", "video_path", "updated_at", "notes"]
           with open(path, "w", encoding="utf-8", newline="") as f:
@@ -223,9 +383,6 @@ jobs:
               w.writerows(rows)
           PY
 
-      - name: Commit updated topics.csv back to main
-        if: always()
-        run: |
           if git diff --quiet pipeline/topics.csv; then
             echo "No changes to pipeline/topics.csv."
             exit 0
@@ -233,5 +390,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add pipeline/topics.csv
-          git commit -m "Update topics.csv after run #${{ github.run_number }} [skip ci]"
+          git commit -m "Update topics.csv after parallel run #${{ github.run_number }} [skip ci]"
           git push origin main
+
+      - name: Fail job if quality review failed
+        if: steps.review.outcome != 'success'
+        run: |
+          echo "::error::Quality review failed! Check review.json in the uploaded artifact."
+          exit 1
