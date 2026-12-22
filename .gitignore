@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+.venv/
+__pycache__/
+*.py[cod]
+
+# Secrets & local config
+.env
+.env.local
+
+# Runtime outputs & logs
+out/
+pipeline/*.log
+pipeline/.pipeline.lock
+pipeline/topics_*.csv
+
+# OS junk
+.DS_Store
+Thumbs.db
