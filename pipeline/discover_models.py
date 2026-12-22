@@ -19,6 +19,7 @@ KEY_ENV_MAP = {
     "opencode": "OPENCODE_API_KEY",
     "openai": "OPENAI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
+    "NaraRouter": "NARAROUTER_API_KEY",
 }
 
 
