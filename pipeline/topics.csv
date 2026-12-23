@@ -1,4 +1,4 @@
 id,topic,status,title,video_path,updated_at,notes
 1,Why do airplanes fly at 35000 feet?,READY,"Why Airplanes Float at 35,000 Feet",/home/runner/work/3d-stick-animation/3d-stick-animation/out/runs/run_1/final.mp4,2026-12-22T09:33:57.642979+00:00,"LLM=gemini; All video, audio, and loudness gates passed."
 2,What if the Earth stopped spinning for 5 seconds?,READY,What If Earth Stopped Spinning For 5 Seconds?,/home/runner/work/3d-stick-animation/3d-stick-animation/out/runs/run_2/final.mp4,2026-12-22T18:05:23.126330+00:00,"LLM=gemini; All video, audio, and loudness gates passed."
-3,How did a man survive 438 days lost at sea?,PENDING,,,,
+3,How did a man survive 438 days lost at sea?,READY,How He Survived 438 Days Lost at Sea,/home/runner/work/3d-stick-animation/3d-stick-animation/out/runs/run_3/final.mp4,2026-12-23T12:18:17.890790+00:00,"LLM=gemini; All video, audio, and loudness gates passed."
